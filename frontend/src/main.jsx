@@ -95,12 +95,12 @@ function Customer() {
   }, []);
 
   useEffect(() => {
-    if (!token) return undefined;
+    if (!token || ['COMPLETED', 'SKIPPED', 'CANCELLED'].includes(token.status)) return undefined;
     const timer = setInterval(() => {
       api(`/api/tokens/${token.tokenId}`).then(setToken).catch(setError);
     }, 3000);
     return () => clearInterval(timer);
-  }, [token?.tokenId]);
+  }, [token?.tokenId, token?.status]);
 
   async function join(event) {
     event.preventDefault();

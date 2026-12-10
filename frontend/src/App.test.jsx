@@ -111,6 +111,28 @@ describe('customer experience (T-P4-01–03; REQ-001–006, REQ-021, REQ-037–0
     expect(screen.getByText('CALLED')).toBeInTheDocument();
     expect(screen.queryByRole('button', {name: 'Leave this queue'})).not.toBeInTheDocument();
   });
+
+  test.each(['COMPLETED', 'SKIPPED', 'CANCELLED'])('stops polling after a called token becomes %s', async terminalStatus => {
+    vi.useFakeTimers();
+    api.mockResolvedValueOnce(queues)
+      .mockResolvedValueOnce({tokenId: 88, displayIdentifier: 'R-1', status: 'WAITING', position: 1, estimatedWaitMinutes: 0})
+      .mockResolvedValueOnce({tokenId: 88, displayIdentifier: 'R-1', status: 'CALLED', position: null, estimatedWaitMinutes: null})
+      .mockResolvedValueOnce({tokenId: 88, displayIdentifier: 'R-1', status: terminalStatus, position: null, estimatedWaitMinutes: null});
+    render(<App/>);
+    await act(async () => { await Promise.resolve(); });
+    fireEvent.change(screen.getByLabelText('Service queue'), {target: {value: '12'}});
+    fireEvent.change(screen.getByLabelText('Your name'), {target: {value: 'Sam'}});
+    fireEvent.click(screen.getByRole('button', {name: /Join queue/}));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(screen.getByText('CALLED')).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(screen.getByText(terminalStatus)).toBeInTheDocument();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
+    expect(api.mock.calls.filter(([path]) => path === '/api/tokens/88')).toHaveLength(2);
+  });
 });
 
 describe('administrator experience (T-P5-01–03; REQ-007–012, REQ-021, REQ-050–055, REQ-057)', () => {

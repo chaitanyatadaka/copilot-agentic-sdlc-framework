@@ -5,6 +5,7 @@ import com.queueless.persistence.*;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Locale;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,15 +23,17 @@ public class QueueService {
 
   @Transactional
   public Dtos.QueueResponse create(Dtos.QueueRequest r){validate(r.name(),r.prefix(),r.averageServiceDurationMinutes());
-    if(queues.existsByPrefixIgnoreCase(r.prefix().trim())) throw ApiException.conflict("Queue prefix already exists.");
-    QueueEntity q=new QueueEntity(r.name().trim(),r.prefix().trim(),r.averageServiceDurationMinutes(),r.open()!=null&&r.open(),LocalDate.now(clock));
-    return toResponse(queues.save(q));}
+    String prefix=canonicalPrefix(r.prefix());
+    if(queues.existsByPrefixIgnoreCase(prefix)) throw ApiException.conflict("Queue prefix already exists.");
+    QueueEntity q=new QueueEntity(r.name().trim(),prefix,r.averageServiceDurationMinutes(),r.open()!=null&&r.open(),LocalDate.now(clock));
+    return toResponse(queues.saveAndFlush(q));}
 
   @Transactional
   public Dtos.QueueResponse update(Long id,Dtos.QueueRequest r){validate(r.name(),r.prefix(),r.averageServiceDurationMinutes());
     QueueEntity q=queues.findByIdForUpdate(id).orElseThrow(()->ApiException.notFound("Queue not found."));
-    if(queues.existsByPrefixIgnoreCaseAndIdNot(r.prefix().trim(),id)) throw ApiException.conflict("Queue prefix already exists.");
-    q.setName(r.name().trim());q.setPrefix(r.prefix().trim());q.setAverageServiceDurationMinutes(r.averageServiceDurationMinutes());q.setOpen(r.open()!=null&&r.open());
+    String prefix=canonicalPrefix(r.prefix());
+    if(queues.existsByPrefixIgnoreCaseAndIdNot(prefix,id)) throw ApiException.conflict("Queue prefix already exists.");
+    q.setName(r.name().trim());q.setPrefix(prefix);q.setAverageServiceDurationMinutes(r.averageServiceDurationMinutes());q.setOpen(r.open()!=null&&r.open());
     return toResponse(q);}
 
   @Transactional
@@ -41,6 +44,7 @@ public class QueueService {
     if(name==null||name.trim().isEmpty()||prefix==null||prefix.trim().isEmpty()) throw ApiException.badRequest("Name and prefix are required.");
     if(duration<=0) throw ApiException.badRequest("Average service duration must be positive.");
   }
+  private String canonicalPrefix(String prefix){return prefix.trim().toUpperCase(Locale.ROOT);}
   private QueueEntity require(Long id){return queues.findById(id).orElseThrow(()->ApiException.notFound("Queue not found."));}
   private Dtos.QueueResponse toResponse(QueueEntity q){return new Dtos.QueueResponse(q.getId(),q.getName(),q.getPrefix(),q.getAverageServiceDurationMinutes(),q.isOpen(),q.getNumberingDay(),q.getLastSequenceNumber());}
 }

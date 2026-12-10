@@ -202,9 +202,9 @@ This addendum records the independent re-review only. The product owner subseque
 - Reviewed `docs/test-results.md`, `docs/verification-report.md`, workflow-state test entries and latest implementation log, and the available Maven Surefire summaries. No test, build, browser, or coverage command was independently executed for this review.
 - No Jira access was used.
 
-At the time of the independent review, recorded backend evidence was `mvn.cmd verify`: 13 tests passed (11 API integration, one restart, one service test); the three available Surefire summaries agreed with those counts. After that review, the demo-boundary correction was added and the recorded Maven result became 14 tests passed, including one focused boundary test. This follow-on test result verifies the correction but is not an independent re-review. The API suite includes lifecycle, duplicate, position/estimate, dashboard, lazy numbering reset, and single-process concurrency cases. The restart test exercises two Spring contexts against the same temporary H2 file.
+At the time of the original independent review, recorded backend evidence was `mvn.cmd verify`: 13 tests passed (11 API integration, one restart, one service test); the three available Surefire summaries agreed with those counts. Later runs successively added the demo-boundary, review-fix, and local-origin CORS tests. The current post-fix re-review and 21-test result are recorded in section 11. The API suite includes lifecycle, duplicate, position/estimate, dashboard, lazy numbering reset, single-process concurrency, case-variant prefix, direct persistence constraint, and CORS preflight cases. The restart test exercises two Spring contexts against the same temporary H2 file.
 
-The test/build count mismatch identified in this review is reconciled in `docs/test-results.md` and `docs/verification-report.md`: the later recorded frontend result is 10 tests and the backend result after the demo-boundary test is 14 tests. These are consolidated execution records, not new executions. Existing workflow evidence records a customer/admin browser spot-check at desktop and mobile viewport sizes, endpoint HTTP 200 responses, and no runtime errors after reload; this is limited manual smoke evidence and does not substitute for the required browser/version/viewport E2E matrix.
+The historical test/build count mismatch identified in this review was reconciled in the consolidated reports. Current counts and fresh execution evidence are recorded in `docs/test-results.md` and `docs/verification-report.md`. Existing workflow evidence records a customer/admin browser spot-check at desktop and mobile viewport sizes, endpoint HTTP 200 responses, and no runtime errors after reload; this is limited manual smoke evidence and does not substitute for the required browser/version/viewport E2E matrix.
 
 ### Findings
 
@@ -247,7 +247,7 @@ The test/build count mismatch identified in this review is reconciled in `docs/t
 **Severity:** Medium  
 **Status:** Partially resolved: test counts are reconciled in the consolidated reports; complete requirement mapping remains open.
 **Requirements/plan:** REQ-025, REQ-027; `docs/impl-plan.md` T-P6-05.  
-**Evidence and impact:** `docs/workflow/state.md` still records requirement-by-requirement mapping as partial. The consolidated test-results and verification reports now consistently record the later 10-test frontend result and 14-test backend result, but there is no verified REQ-001–REQ-058 mapping to implementation and passing test evidence. It remains difficult to identify coverage gaps or confirm positive/negative evidence for every requirement.
+**Evidence and impact:** `docs/workflow/state.md` still records requirement-by-requirement mapping as partial. The consolidated test-results and verification reports contain the current 13-test frontend result and 21-test backend result, but there is no verified REQ-001–REQ-058 mapping to implementation and passing test evidence. It remains difficult to identify coverage gaps or confirm positive/negative evidence for every requirement.
 
 **Recommendation:** Complete the REQ-001–REQ-058 implementation/test/evidence matrix, identifying uncovered or indirectly tested requirements. Preserve command, result, and report provenance; do not claim independent execution unless it occurred.
 
@@ -288,3 +288,32 @@ The admin network-boundary omission reported in CR-001 has been addressed with l
 **Not ready to mark final verification approved or create a PR.** No Critical finding was confirmed. CR-001 is resolved with recorded automated evidence, but has not received an independent post-fix re-review. CR-002 remains open because mandatory browser E2E/viewport verification is not evidenced. CR-003, CR-004, CR-006, CR-007, and CR-008 remain open; CR-005 is partially resolved because the result counts are now aligned but full requirement-to-test traceability remains incomplete. No explicit user acceptance of these open findings or the browser limitation is recorded. Numeric coverage remains unmeasured and has no approved numeric threshold.
 
 The independent review was static and no tests/builds were rerun as part of it. Later recorded test results, including the demo-boundary change, are consolidated in `docs/test-results.md` and `docs/verification-report.md`; this report does not claim independent re-execution or re-review of that change.
+
+## 11. Independent post-fix re-review
+
+**Review date:** 2026-12-10
+**Scope:** CR-001 and the corrections for CR-003, CR-004, CR-006, and CR-007; current local CORS and Vite demo-port configuration; latest backend/frontend test and build evidence.
+
+| Finding | Outcome | Re-review evidence |
+|---|---|---|
+| **CR-001 — Demo administrator network boundary** | **Resolved; independently re-reviewed.** | The demo profile binds to `127.0.0.1`. `DemoAdminBoundaryTest` verifies the configured address resolves to loopback and exercises local create/join/call/complete operations. The latest `mvn.cmd verify` passed this test. |
+| **CR-003 — Case-insensitive queue-prefix uniqueness** | **Resolved; independently re-reviewed.** | Queue prefixes are trimmed and canonicalized using `Locale.ROOT` before persistence, and entity callbacks preserve canonical storage. `QueueService.create` flushes the write so a database uniqueness conflict can be translated by the existing conflict handler. API tests cover sequential case variants and concurrent create/update races; the concurrent cases assert one owner and one HTTP 409. |
+| **CR-004 — Direct persistence-constraint coverage** | **Resolved; independently re-reviewed.** | Integration tests bypass service prechecks and flush duplicate queue prefixes, duplicate `(queue_id, numbering_day, sequence_number)` values, and a token without its required queue association. The latest Maven suite passes these cases. |
+| **CR-006 — Polling after terminal token status** | **Resolved; independently re-reviewed.** | Customer polling stops for `COMPLETED`, `SKIPPED`, and `CANCELLED`, while `CALLED` continues to be polled. Fake-timer tests verify polling stops after each terminal transition. |
+| **CR-007 — Generic HTTP 500 regression coverage** | **Resolved; independently re-reviewed.** | A web-layer test triggers an unexpected exception and asserts the generic 500 envelope and absence of exception details. |
+| **CR-002 — Browser/version/viewport matrix** | **Open.** | The recorded manual spot-check still lacks browser versions, exact viewport dimensions, full journey evidence, and the required latest-two-version Chrome/Edge/Firefox/Safari matrix. No new browser evidence was generated. |
+| **CR-005 — Requirement-to-test traceability** | **Partially resolved.** | The latest test counts are verified, but a complete REQ-001–REQ-058 implementation/test/evidence matrix remains absent. |
+| **CR-008 — Dependency audit findings** | **Open; audit details now recorded.** | `npm audit` on 2026-12-10 reported 6 findings (2 critical, 1 high, 3 moderate), all in development tooling paths including Vite/Vitest and transitive packages. `npm audit --omit=dev` reported zero findings. npm's proposed remediation requires major Vite/Vitest upgrades; no dependency changes were made. |
+
+### Post-fix validation evidence
+
+- `mvn.cmd verify`: **21 tests passed**, 0 failures, 0 errors, 0 skipped.
+- `npm.cmd test`: **13 tests passed**, 0 failed.
+- `npm.cmd run build`: **passed** with Vite 5.4.21.
+- `git diff --check`: **passed** for the current tracked diff.
+
+No new correctness finding was identified in the post-fix review. The CORS configuration now allows both local Vite origins, the Vite development proxy targets the demo backend port, and an API integration test verifies preflight headers for both origins. A dedicated browser CORS/E2E matrix remains outstanding.
+
+### Updated readiness conclusion
+
+CR-001, CR-003, CR-004, CR-006, and CR-007 are resolved with code/test evidence. The owner accepted CR-002 (browser matrix), CR-005 (partial traceability), and CR-008 (development-tool advisories) as disclosed limitations for PR preparation and approved the current verification evidence. These gaps remain unresolved technically; no browser matrix or dependency remediation is claimed. The proposed PR title/body are recorded in `docs/pr-description.md`; approval of the updated body remains pending until the remote head branch is created and verified. The remote branch and new PR have not been created.

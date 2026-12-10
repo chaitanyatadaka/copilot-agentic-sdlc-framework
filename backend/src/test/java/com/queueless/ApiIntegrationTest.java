@@ -28,6 +28,7 @@ class ApiIntegrationTest {
   @Autowired MockMvc mvc;
   @Autowired ObjectMapper json;
   @Autowired QueueRepository queues;
+  @Autowired TokenRepository tokens;
 
   @Test void joinDuplicateCancelAndLifecycleStatuses() throws Exception {
     String queue=mvc.perform(post("/api/queues").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(new Dtos.QueueRequest("Returns","R",5,true))))
@@ -45,6 +46,16 @@ class ApiIntegrationTest {
     mvc.perform(post("/api/queues").contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"\",\"prefix\":\"\",\"averageServiceDurationMinutes\":0,\"open\":true}"))
       .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("VALIDATION"));
     mvc.perform(get("/api/queues/99999")).andExpect(status().isNotFound()).andExpect(jsonPath("$.error").value("NOT_FOUND"));
+  }
+
+  @Test void localFrontendOriginsAreAllowedByCors() throws Exception {
+    for(String origin:List.of("http://localhost:5173","http://127.0.0.1:5173")){
+      mvc.perform(options("/api/queues")
+          .header("Origin",origin)
+          .header("Access-Control-Request-Method","POST"))
+        .andExpect(status().isOk())
+        .andExpect(header().string("Access-Control-Allow-Origin",origin));
+    }
   }
 
   @Test void callCompletesInFifoAndRejectsSecondCall() throws Exception {
@@ -144,6 +155,113 @@ class ApiIntegrationTest {
       .andExpect(status().isOk()).andExpect(jsonPath("$.prefix").value("CFG2"))
       .andExpect(jsonPath("$.averageServiceDurationMinutes").value(8))
       .andExpect(jsonPath("$.open").value(false));
+  }
+
+  // T-P1-01 / T-P2-01 / T-P3-01 / REQ-026, REQ-042, REQ-050
+  @Test void queuePrefixesAreCanonicalAndCaseVariantCreatesConflict() throws Exception {
+    Dtos.QueueResponse first=createQueue("CaseAlpha",5,true);
+    Dtos.QueueResponse second=createQueue("CaseBeta",8,true);
+    assertEquals("CASEALPHA",first.prefix());
+    assertEquals("CASEBETA",second.prefix());
+
+    mvc.perform(post("/api/queues").contentType(MediaType.APPLICATION_JSON)
+        .content(json.writeValueAsString(new Dtos.QueueRequest("Duplicate","casealpha",5,true))))
+      .andExpect(status().isConflict()).andExpect(jsonPath("$.error").value("CONFLICT"));
+    mvc.perform(put("/api/queues/"+second.queueId()).contentType(MediaType.APPLICATION_JSON)
+        .content(json.writeValueAsString(new Dtos.QueueRequest("Changed","casealpha",12,false))))
+      .andExpect(status().isConflict()).andExpect(jsonPath("$.error").value("CONFLICT"));
+    mvc.perform(get("/api/queues/"+second.queueId()))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.name").value("Queue CaseBeta"))
+      .andExpect(jsonPath("$.prefix").value("CASEBETA"))
+      .andExpect(jsonPath("$.averageServiceDurationMinutes").value(8))
+      .andExpect(jsonPath("$.open").value(true));
+    mvc.perform(put("/api/queues/"+second.queueId()).contentType(MediaType.APPLICATION_JSON)
+        .content(json.writeValueAsString(new Dtos.QueueRequest("Updated Beta","casebeta",9,false))))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.prefix").value("CASEBETA"));
+    mvc.perform(get("/api/queues/"+second.queueId()))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.name").value("Updated Beta"))
+      .andExpect(jsonPath("$.prefix").value("CASEBETA"));
+  }
+
+  // T-P1-01 / REQ-026, REQ-042: database uniqueness remains authoritative under concurrent creates.
+  @Test void concurrentCaseVariantQueueCreatesLeaveOneCanonicalOwner() throws Exception {
+    int workers=2;
+    ExecutorService pool=Executors.newFixedThreadPool(workers);
+    try {
+      CountDownLatch ready=new CountDownLatch(workers), start=new CountDownLatch(1);
+      var creates=List.of("MiXeDRace","mixedrace").stream().map(prefix->pool.submit(()->{
+        ready.countDown();
+        if(!start.await(5,TimeUnit.SECONDS)) throw new TimeoutException("queue create start timed out");
+        return mvc.perform(post("/api/queues").contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsString(new Dtos.QueueRequest("Race queue",prefix,5,true))))
+          .andReturn().getResponse();
+      })).toList();
+      assertTrue(ready.await(5,TimeUnit.SECONDS),"queue create workers did not become ready");
+      start.countDown();
+
+      var responses=List.of(creates.get(0).get(30,TimeUnit.SECONDS),creates.get(1).get(30,TimeUnit.SECONDS));
+      assertEquals(1,responses.stream().filter(response->response.getStatus()==201).count());
+      assertEquals(1,responses.stream().filter(response->response.getStatus()==409).count());
+      assertEquals(1,queues.findAll().stream().filter(queue->queue.getPrefix().equals("MIXEDRACE")).count());
+      var conflict=responses.stream().filter(response->response.getStatus()==409).findFirst().orElseThrow();
+      assertTrue(conflict.getContentAsString().contains("\"error\":\"CONFLICT\""));
+    } finally {
+      pool.shutdownNow();
+      assertTrue(pool.awaitTermination(5,TimeUnit.SECONDS),"queue create workers did not stop");
+    }
+  }
+
+  // T-P1-01 / T-P2-01 / T-P3-01 / REQ-026, REQ-042, REQ-050
+  @Test void concurrentCaseVariantQueueUpdatesLeaveOneCanonicalOwner() throws Exception {
+    String suffix=UUID.randomUUID().toString().replace("-","").substring(0,6);
+    Dtos.QueueResponse first=createQueue("UPA"+suffix,5,true);
+    Dtos.QueueResponse second=createQueue("UPB"+suffix,5,true);
+    int workers=2;
+    ExecutorService pool=Executors.newFixedThreadPool(workers);
+    try {
+      CountDownLatch ready=new CountDownLatch(workers), start=new CountDownLatch(1);
+      var updates=List.of(first,second).stream().map(queue->pool.submit(()->{
+        ready.countDown();
+        if(!start.await(5,TimeUnit.SECONDS)) throw new TimeoutException("queue update start timed out");
+        return mvc.perform(put("/api/queues/"+queue.queueId()).contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsString(new Dtos.QueueRequest("Updated "+queue.name(),"UpdateRace",5,true))))
+          .andReturn().getResponse();
+      })).toList();
+      assertTrue(ready.await(5,TimeUnit.SECONDS),"queue update workers did not become ready");
+      start.countDown();
+
+      var responses=List.of(updates.get(0).get(30,TimeUnit.SECONDS),updates.get(1).get(30,TimeUnit.SECONDS));
+      assertEquals(1,responses.stream().filter(response->response.getStatus()==200).count());
+      assertEquals(1,responses.stream().filter(response->response.getStatus()==409).count());
+      assertEquals(1,queues.findAll().stream().filter(queue->queue.getPrefix().equals("UPDATERACE")).count());
+      var conflict=responses.stream().filter(response->response.getStatus()==409).findFirst().orElseThrow();
+      assertTrue(conflict.getContentAsString().contains("\"error\":\"CONFLICT\""));
+    } finally {
+      pool.shutdownNow();
+      assertTrue(pool.awaitTermination(5,TimeUnit.SECONDS),"queue update workers did not stop");
+    }
+  }
+
+  // T-P1-01 / T-P1-02 / REQ-019, REQ-022, REQ-026, REQ-042
+  @Test void directPersistenceRejectsDuplicateQueuePrefixAndQueueDaySequence() {
+    String prefix="DB"+UUID.randomUUID().toString().replace("-","").substring(0,8);
+    LocalDate day=LocalDate.now();
+    QueueEntity firstQueue=queues.saveAndFlush(new QueueEntity("Direct one",prefix.toLowerCase(Locale.ROOT),5,true,day));
+    assertEquals(prefix.toUpperCase(Locale.ROOT),firstQueue.getPrefix());
+    assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+      ()->queues.saveAndFlush(new QueueEntity("Direct duplicate",prefix.toLowerCase(Locale.ROOT),5,true,day)));
+
+    QueueEntity tokenQueue=queues.saveAndFlush(new QueueEntity("Token direct",prefix+"T",5,true,day));
+    tokens.saveAndFlush(new TokenEntity(tokenQueue,day,1,prefix+"T-1","First",null));
+    assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+      ()->tokens.saveAndFlush(new TokenEntity(tokenQueue,day,1,prefix+"T-1B","Second",null)));
+  }
+
+  // T-P1-02 / REQ-019, REQ-022: enforce the schema's non-null token-to-queue association directly.
+  @Test void directPersistenceRejectsTokenWithoutQueueAssociation() {
+    LocalDate day=LocalDate.now();
+    assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+      ()->tokens.saveAndFlush(new TokenEntity(null,day,1,"NOQUEUE-1","Guest",null)));
   }
 
   // T-P2-03 / T-P3-02 / REQ-038–040, REQ-049
